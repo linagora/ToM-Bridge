@@ -505,6 +505,84 @@ describe("CommonSettingsBridge", () => {
         ).resolves.toBeUndefined();
       });
 
+      describe("a deletion that says when it happened", () => {
+        const deletedOn = {
+          userId: "alice",
+          deletedAt: "2026-12-02T10:00:00.000Z",
+        };
+        const userLookup = ["GET", "/_synapse/admin/v2/users/%40alice%3Aexample.com"] as const;
+
+        it("keeps an account Synapse created after the deletion", async () => {
+          const handler = await startWithDeletion();
+          // Synapse gives creation_ts in seconds
+          mockIntent.matrixClient.doRequest.mockResolvedValueOnce({
+            creation_ts: Date.parse("2026-12-04T11:29:26.000Z") / 1000,
+          });
+          spyGetUserSettings.mockResolvedValueOnce(null);
+
+          await handler(deletedOn);
+
+          expect(mockIntent.matrixClient.doRequest).toHaveBeenCalledWith(...userLookup);
+          expect(mockIntent.matrixClient.doRequest).not.toHaveBeenCalledWith(
+            "POST",
+            expect.stringContaining("/deactivate/"),
+            null,
+            expect.anything(),
+          );
+        });
+
+        it("keeps an account whose settings the bridge applied after the deletion", async () => {
+          const handler = await startWithDeletion();
+          mockIntent.matrixClient.doRequest.mockResolvedValueOnce({
+            creation_ts: Date.parse("2026-11-12T08:00:00.000Z") / 1000,
+          });
+          spyGetUserSettings.mockResolvedValueOnce({
+            timestamp: Date.parse("2026-12-04T11:40:16.861Z"),
+          } as never);
+
+          await handler(deletedOn);
+
+          expect(spyGetUserSettings).toHaveBeenCalledWith("@alice:example.com");
+          expect(mockIntent.matrixClient.doRequest).not.toHaveBeenCalledWith(
+            "POST",
+            expect.stringContaining("/deactivate/"),
+            null,
+            expect.anything(),
+          );
+        });
+
+        it("erases an account last seen before the deletion", async () => {
+          const handler = await startWithDeletion();
+          mockIntent.matrixClient.doRequest.mockResolvedValueOnce({
+            creation_ts: Date.parse("2026-11-12T08:00:00.000Z") / 1000,
+          });
+          spyGetUserSettings.mockResolvedValueOnce({
+            timestamp: Date.parse("2026-11-20T08:00:00.000Z"),
+          } as never);
+
+          await handler(deletedOn);
+
+          expect(mockIntent.matrixClient.doRequest).toHaveBeenCalledWith(
+            "POST",
+            "/_synapse/admin/v1/deactivate/%40alice%3Aexample.com",
+            null,
+            {
+              erase: true,
+            },
+          );
+        });
+
+        it("goes on to the erasure when Synapse does not know the account", async () => {
+          const handler = await startWithDeletion();
+          mockIntent.matrixClient.doRequest.mockRejectedValueOnce({
+            statusCode: 404,
+          });
+          spyGetUserSettings.mockResolvedValueOnce(null);
+
+          await expect(handler(deletedOn)).resolves.toBeUndefined();
+        });
+      });
+
       it("fails on any other Synapse error, so the message is retried", async () => {
         const handler = await startWithDeletion();
         mockIntent.matrixClient.doRequest.mockRejectedValueOnce({

@@ -401,6 +401,43 @@ export class CommonSettingsBridge {
   }
 
   /**
+   * When the account last showed it belongs to a live member: the later of its
+   * creation in Synapse and the newest settings applied for it. Null when
+   * Synapse does not know it and no settings are stored, or the database is
+   * down.
+   */
+  async #accountLastSeen(matrixId: string): Promise<number | null> {
+    let createdAt: number | null = null;
+    try {
+      const user = (await this.#botIntent.matrixClient.doRequest(
+        "GET",
+        `/_synapse/admin/v2/users/${encodeURIComponent(matrixId)}`,
+      )) as {
+        creation_ts?: unknown;
+      } | null;
+      const ts = Number(user?.creation_ts);
+      // Synapse gives seconds; take milliseconds as they come
+      createdAt = Number.isFinite(ts) && ts > 0 ? (ts < 1e12 ? ts * 1000 : ts) : null;
+    } catch (error) {
+      if (
+        (
+          error as {
+            statusCode?: number;
+          }
+        ).statusCode !== 404
+      ) {
+        throw error;
+      }
+    }
+
+    const settingsAt = this.#settingsRepository
+      ? ((await this.#settingsRepository.getUserSettings(matrixId))?.timestamp ?? null)
+      : null;
+    const seen = [createdAt, settingsAt].filter((at): at is number => at !== null && at > 0);
+    return seen.length > 0 ? Math.max(...seen) : null;
+  }
+
+  /**
    * Spaces need the database, and never read the degraded mode of the
    * settings: an event the database cannot answer fails and is retried, since
    * applied without its checks it could undo a newer one or revive a deleted space.
@@ -678,6 +715,7 @@ export class CommonSettingsBridge {
               this.#config.domain,
               deletion.localpartFrom,
               this.#log,
+              this.#accountLastSeen.bind(this),
             ),
           );
           this.#log.info(`Erasing accounts on ${deletion.exchange} / ${deletion.routingKey}`);
