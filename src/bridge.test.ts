@@ -510,7 +510,10 @@ describe("CommonSettingsBridge", () => {
           userId: "alice",
           deletedAt: "2026-12-02T10:00:00.000Z",
         };
-        const userLookup = ["GET", "/_synapse/admin/v2/users/%40alice%3Aexample.com"] as const;
+        const userLookup = [
+          "GET",
+          "/_synapse/admin/v2/users/%40alice%3Aexample.com",
+        ] as const;
 
         it("keeps an account Synapse created after the deletion", async () => {
           const handler = await startWithDeletion();

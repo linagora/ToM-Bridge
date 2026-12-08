@@ -433,7 +433,10 @@ export class CommonSettingsBridge {
     const settingsAt = this.#settingsRepository
       ? ((await this.#settingsRepository.getUserSettings(matrixId))?.timestamp ?? null)
       : null;
-    const seen = [createdAt, settingsAt].filter((at): at is number => at !== null && at > 0);
+    const seen = [
+      createdAt,
+      settingsAt,
+    ].filter((at): at is number => at !== null && at > 0);
     return seen.length > 0 ? Math.max(...seen) : null;
   }
 

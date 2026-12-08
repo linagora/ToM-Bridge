@@ -133,12 +133,8 @@ describe("createUserDeletedHandler", () => {
     it("erases an account last seen before the deletion", async () => {
       const eraseAccount = vi.fn(async () => {});
 
-      await createUserDeletedHandler(
-        eraseAccount,
-        "example.com",
-        "email",
-        log,
-        async () => at("2026-12-01T09:00:00.000Z"),
+      await createUserDeletedHandler(eraseAccount, "example.com", "email", log, async () =>
+        at("2026-12-01T09:00:00.000Z"),
       )(deletedOn);
 
       expect(eraseAccount).toHaveBeenCalledWith("@alice.martin:example.com");
@@ -156,7 +152,13 @@ describe("createUserDeletedHandler", () => {
       const eraseAccount = vi.fn(async () => {});
       const lastSeen = vi.fn(async () => at("2026-12-04T11:29:26.000Z"));
 
-      await createUserDeletedHandler(eraseAccount, "example.com", "email", log, lastSeen)({
+      await createUserDeletedHandler(
+        eraseAccount,
+        "example.com",
+        "email",
+        log,
+        lastSeen,
+      )({
         ...deleted,
         deletedAt: "",
       });
@@ -169,12 +171,8 @@ describe("createUserDeletedHandler", () => {
       const eraseAccount = vi.fn(async () => {});
 
       await expect(
-        createUserDeletedHandler(
-          eraseAccount,
-          "example.com",
-          "email",
-          log,
-          () => Promise.reject(new Error("Synapse answered 502")),
+        createUserDeletedHandler(eraseAccount, "example.com", "email", log, () =>
+          Promise.reject(new Error("Synapse answered 502")),
         )(deletedOn),
       ).rejects.toThrow("Synapse answered 502");
       expect(eraseAccount).not.toHaveBeenCalled();
