@@ -910,7 +910,10 @@ describe("CommonSettingsBridge", () => {
 
     it("should ack-and-drop a user of another homeserver", async () => {
       const message = buildMessage({
-        payload: { ...mockPayload, matrix_id: "@alice:acme.twake-demo.app" },
+        payload: {
+          ...mockPayload,
+          matrix_id: "@alice:acme.twake-demo.app",
+        },
       });
 
       await expect(handleMessageFn(message)).resolves.toBeUndefined();
