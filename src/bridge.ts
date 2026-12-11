@@ -265,6 +265,13 @@ export class CommonSettingsBridge {
 
     const { userId, version, timestamp, requestId, source, payload } = parsed;
 
+    // The settings exchange carries every tenant's users, and Synapse's admin API refuses
+    // remote ones: their own homeserver's bridge applies them.
+    if (userId.slice(userId.indexOf(":") + 1) !== this.#config.domain) {
+      this.#log.debug(`Discarding message: ${userId} is not on ${this.#config.domain}`);
+      return;
+    }
+
     this.#log.info(
       `Processing update for ${userId} (source=${source}, v=${version}, req=${requestId}, ts=${formatTimestamp(
         timestamp,
