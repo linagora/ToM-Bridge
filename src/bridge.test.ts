@@ -908,6 +908,19 @@ describe("CommonSettingsBridge", () => {
       expect(spyProcessChanges).not.toHaveBeenCalled();
     });
 
+    it("should ack-and-drop a user of another homeserver", async () => {
+      const message = buildMessage({
+        payload: {
+          ...mockPayload,
+          matrix_id: "@alice:acme.twake-demo.app",
+        },
+      });
+
+      await expect(handleMessageFn(message)).resolves.toBeUndefined();
+      expect(spySaveIfNewer).not.toHaveBeenCalled();
+      expect(spyProcessChanges).not.toHaveBeenCalled();
+    });
+
     it("should get user settings from repository", async () => {
       mockUserSettings = null;
       spyGetUserSettings.mockResolvedValue(mockUserSettings);
