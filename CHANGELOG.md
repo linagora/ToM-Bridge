@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.2.1](https://github.com/linagora/tom-bridge/compare/v1.2.0...v1.2.1) (2026-12-23)
+
+### Bug Fixes
+
+* drop the settings of users on another homeserver (#67)
+([658b9fd](https://github.com/linagora/tom-bridge/commit/658b9fd))
+
 ## [v1.2.0](https://github.com/linagora/tom-bridge/compare/v1.1.0...v1.2.0) (2026-11-19)
 
 ### Features
