@@ -70,6 +70,45 @@ export interface MatrixProfile {
   avatar_url?: string;
 }
 
+/** cozy-stack lists the warnings of a blocked account, and "Blocked" only when it has none. */
+const BLOCKED_ACCOUNT_TITLES: ReadonlySet<unknown> = new Set([
+  "Blocked",
+  "TOS Updated",
+  "Twake has been moved",
+]);
+
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+
+/** Any server may be behind an avatar URL, so the size read is capped. */
+async function readSmallJson(response: Response): Promise<unknown> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_ERROR_BODY_BYTES) {
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/**
+ * A blocked account stays so until someone unblocks it, so retrying is useless.
+ * cozy-stack answers 402 when a payment is missing, else a 503 that only the
+ * title of its error tells from an outage.
+ */
+async function isBlockedAccount(response: Response): Promise<boolean> {
+  if (response.status === 402) {
+    return true;
+  }
+  if (response.status !== 503) {
+    return false;
+  }
+  const errors = await readSmallJson(response).catch(() => null);
+  return Array.isArray(errors) && errors.some((error) => BLOCKED_ACCOUNT_TITLES.has(error?.title));
+}
+
 /**
  * Handles Matrix profile updates (display name and avatar) with configurable
  * retry strategies using either standard Matrix client API or Synapse admin API.
@@ -161,7 +200,7 @@ export class MatrixProfileUpdater {
    * Downloads an avatar from an external URL and returns the buffer and content type.
    * @param userId - The Matrix user ID (for logging)
    * @param avatarUrl - The HTTP(S) URL to download from
-   * @returns Object containing the buffer and content type
+   * @returns Object containing the buffer and content type, or null when the account is blocked
    * @throws {AvatarFetchError} If download times out, exceeds size limit, or HTTP error
    */
   async #downloadAvatar(
@@ -170,7 +209,7 @@ export class MatrixProfileUpdater {
   ): Promise<{
     buffer: Buffer;
     contentType: string;
-  }> {
+  } | null> {
     this.logger.info(`Downloading avatar from external URL for ${userId}: ${avatarUrl}`);
 
     const controller = new AbortController();
@@ -189,7 +228,14 @@ export class MatrixProfileUpdater {
       const response = await fetch(avatarUrl, {
         signal: controller.signal,
       });
+
+      // Reads the body of a 503, so the timeout must still be running
+      const blocked = await isBlockedAccount(response);
       clearTimeout(timeout);
+      if (blocked) {
+        this.logger.warn(`Skipping avatar for ${userId}: ${avatarUrl} belongs to a blocked account`);
+        return null;
+      }
 
       if (!response.ok) {
         throw new AvatarFetchError(`HTTP ${response.status}: ${response.statusText}`);
@@ -242,17 +288,20 @@ export class MatrixProfileUpdater {
    * then uploads it to Synapse using appropriate credentials based on retry mode.
    * @param userId - The Matrix user ID (used for logging and intent)
    * @param avatarUrl - The avatar URL to resolve (can be mxc:// or http(s)://)
-   * @returns The MXC URL for the avatar
+   * @returns The MXC URL for the avatar, or null when the account is blocked
    * @throws {AvatarFetchError} If download times out, exceeds size limit, or HTTP error
    */
-  async #resolveAvatarUrl(userId: string, avatarUrl: string): Promise<string> {
+  async #resolveAvatarUrl(userId: string, avatarUrl: string): Promise<string | null> {
     if (avatarUrl.startsWith("mxc://")) {
       this.logger.debug(`Avatar URL is already MXC format: ${avatarUrl}`);
       return avatarUrl;
     }
 
-    // Download the avatar first
-    const { buffer, contentType } = await this.#downloadAvatar(userId, avatarUrl);
+    const downloaded = await this.#downloadAvatar(userId, avatarUrl);
+    if (!downloaded) {
+      return null;
+    }
+    const { buffer, contentType } = downloaded;
 
     // In EXCLUSIVE mode, always upload using bot credentials
     if (this.retryMode === SynapseAdminRetryMode.EXCLUSIVE) {
@@ -296,10 +345,13 @@ export class MatrixProfileUpdater {
    * If the avatar URL is not an MXC URL, it will be downloaded and uploaded first.
    * @param userId - The Matrix user ID to update
    * @param avatarUrl - The avatar URL to set (can be mxc:// or http(s)://)
-   * @returns The mxc URL set on the profile
+   * @returns The mxc URL set on the profile, or null when the avatar was skipped
    */
-  async updateAvatar(userId: string, avatarUrl: string): Promise<string> {
+  async updateAvatar(userId: string, avatarUrl: string): Promise<string | null> {
     const resolvedUrl = await this.#resolveAvatarUrl(userId, avatarUrl);
+    if (!resolvedUrl) {
+      return null;
+    }
 
     this.logger.debug(`Updating avatar for ${userId} (retryMode=${this.retryMode})`);
 
@@ -405,10 +457,13 @@ export class MatrixProfileUpdater {
     if (lastAvatar?.source === avatar && lastAvatar.mxc === profile.avatar_url) {
       return null;
     }
-    return {
-      source: avatar,
-      mxc: await this.updateAvatar(userId, avatar),
-    };
+    const mxc = await this.updateAvatar(userId, avatar);
+    return mxc
+      ? {
+          source: avatar,
+          mxc,
+        }
+      : null;
   }
 
   /** The profile Matrix shows, null for a user it does not know yet. */
