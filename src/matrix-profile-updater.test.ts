@@ -699,6 +699,125 @@ describe("MatrixProfileUpdater", () => {
     expect(mockIntent.setAvatarUrl).toHaveBeenCalledWith("mxc://example.com/uploaded");
   });
 
+  const reconcileHttpAvatarAnswering = (response: Response) => {
+    mockApis.getProfile.mockResolvedValue({
+      displayname: "Older Name",
+      avatar_url: "mxc://example.com/older",
+    });
+    const updater = reconciler();
+    (global.fetch as unknown as Mock<AnyFn>).mockResolvedValue(response);
+    return updater.reconcile(
+      "@user:example.com",
+      {
+        ...latest,
+        avatar: httpAvatar,
+      },
+      null,
+    );
+  };
+
+  it("keeps the current avatar when the account is blocked", async () => {
+    const blocked = Response.json(
+      [
+        {
+          status: "503",
+          title: "Blocked",
+          code: "UNKNOWN",
+          detail: "The Twake is blocked for an unknown reason",
+          source: {},
+        },
+      ],
+      {
+        status: 503,
+      },
+    );
+
+    await expect(reconcileHttpAvatarAnswering(blocked)).resolves.toBeNull();
+    expect(mockIntent.setDisplayName).toHaveBeenCalledWith("Jane Doe");
+    expect(mockIntent.setAvatarUrl).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current avatar when the account is blocked for payment", async () => {
+    const unpaid = new Response("", {
+      status: 402,
+    });
+
+    await expect(reconcileHttpAvatarAnswering(unpaid)).resolves.toBeNull();
+    expect(mockIntent.setAvatarUrl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "<html>Service Unavailable</html>",
+    '[{"status":"503","title":"Service Unavailable"}]',
+  ])("fails on a 503 that is not a blocked account, so the message is retried: %s", async (body) => {
+    const outage = new Response(body, {
+      status: 503,
+    });
+
+    await expect(reconcileHttpAvatarAnswering(outage)).rejects.toThrow("HTTP 503");
+  });
+
+  it.each([
+    "TOS Updated",
+    "Twake has been moved",
+  ])("keeps the current avatar when a blocked account answers with its warnings: %s", async (title) => {
+    const blocked = Response.json(
+      [
+        {
+          title,
+        },
+      ],
+      {
+        status: 503,
+      },
+    );
+
+    await expect(reconcileHttpAvatarAnswering(blocked)).resolves.toBeNull();
+    expect(mockIntent.setAvatarUrl).not.toHaveBeenCalled();
+  });
+
+  it("stops reading a 503 whose body is too large for an error", async () => {
+    const cancel = vi.fn();
+    const endless = new ReadableStream({
+      pull: (controller) => controller.enqueue(new Uint8Array(16 * 1024)),
+      cancel,
+    });
+
+    await expect(
+      reconcileHttpAvatarAnswering(
+        new Response(endless, {
+          status: 503,
+        }),
+      ),
+    ).rejects.toThrow("HTTP 503");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("times out on a 503 whose body never ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const updater = reconciler();
+      (global.fetch as unknown as Mock<AnyFn>).mockImplementation((_url, options) => {
+        const body = new ReadableStream({
+          start: (controller) => {
+            options.signal.addEventListener("abort", () => controller.error(options.signal.reason));
+          },
+        });
+        return Promise.resolve(
+          new Response(body, {
+            status: 503,
+          }),
+        );
+      });
+
+      const failed = expect(updater.updateAvatar("@user:example.com", httpAvatar)).rejects.toThrow("HTTP 503");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("creates the account of a user Matrix does not know yet, then writes its profile", async () => {
     mockIntent.ensureRegistered = vi.fn().mockResolvedValue("registered=true");
     mockApis.getProfile.mockRejectedValue(
